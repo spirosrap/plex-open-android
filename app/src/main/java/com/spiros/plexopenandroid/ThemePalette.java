@@ -27,13 +27,13 @@ final class ThemePalette {
     private ThemePalette(boolean dark) {
         this.dark = dark;
         if (dark) {
-            paper = Color.rgb(14, 18, 20);
-            surface = Color.rgb(28, 34, 38);
-            surfaceMuted = Color.rgb(37, 45, 50);
-            line = Color.rgb(55, 65, 70);
-            ink = Color.rgb(244, 247, 246);
-            muted = Color.rgb(160, 171, 175);
-            accent = Color.rgb(245, 182, 66);
+            paper = Color.rgb(16, 17, 19);
+            surface = Color.rgb(28, 29, 33);
+            surfaceMuted = Color.rgb(40, 42, 48);
+            line = Color.rgb(48, 50, 56);
+            ink = Color.rgb(247, 247, 248);
+            muted = Color.rgb(170, 172, 182);
+            accent = Color.rgb(255, 187, 50);
             highlight = Color.rgb(52, 190, 169);
             danger = Color.rgb(255, 128, 111);
             onAccent = Color.rgb(20, 20, 20);
@@ -41,20 +41,24 @@ final class ThemePalette {
             posterText = Color.rgb(180, 190, 193);
             progressTrack = Color.argb(210, 12, 13, 14);
         } else {
-            paper = Color.rgb(243, 247, 246);
+            paper = Color.rgb(248, 249, 251);
             surface = Color.rgb(255, 255, 255);
-            surfaceMuted = Color.rgb(228, 234, 231);
-            line = Color.rgb(200, 211, 206);
-            ink = Color.rgb(22, 28, 26);
-            muted = Color.rgb(84, 96, 91);
-            accent = Color.rgb(218, 144, 0);
+            surfaceMuted = Color.rgb(233, 235, 239);
+            line = Color.rgb(219, 221, 227);
+            ink = Color.rgb(23, 24, 28);
+            muted = Color.rgb(96, 99, 110);
+            accent = Color.rgb(255, 181, 31);
             highlight = Color.rgb(0, 130, 115);
             danger = Color.rgb(170, 36, 36);
             onAccent = Color.rgb(20, 20, 20);
-            poster = Color.rgb(226, 233, 230);
+            poster = Color.rgb(228, 230, 235);
             posterText = Color.rgb(73, 86, 81);
             progressTrack = Color.argb(190, 30, 30, 30);
         }
+    }
+
+    int accentText() {
+        return dark ? accent : Color.rgb(146, 83, 0);
     }
 
     static ThemePalette from(String mode, Configuration configuration) {

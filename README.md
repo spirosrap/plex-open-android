@@ -52,6 +52,15 @@ A native Android client for [Plex Open Web](https://github.com/spirosrap/plex-op
 
 Release notes cover user-facing changes and intentionally omit deployment-specific and private details.
 
+### 0.23.0
+
+**Improved**
+
+- Browse full-width posters and landscape episode stills. Tap a poster for details or its play button to start watching.
+- Resume titles directly from the optional Continue watching row in All. The row shows episode numbers and time remaining.
+- Search and Downloads are in the top bar. Sort and genre filters expand beside the library title. Settings holds the theme and Continue watching preference.
+- The sign-in screen has a password visibility control. Offline status and storage messages now wrap to fit.
+
 ### 0.22.3
 
 **Improved**

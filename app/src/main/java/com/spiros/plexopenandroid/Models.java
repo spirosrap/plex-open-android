@@ -408,6 +408,31 @@ final class Models {
             return season + episode;
         }
 
+        String resumeCaption(long localOffset) {
+            long offset = resumeOffset(localOffset);
+            String remaining = nonEmpty(durationText, "");
+            if (offset > 0 && duration != null && duration > offset) {
+                long minutes = (duration - offset + 59_999L) / 60_000L;
+                remaining = (minutes < 60 ? minutes + " min"
+                        : minutes / 60 + "h" + (minutes % 60 > 0 ? " " + minutes % 60 + "m" : "")) + " left";
+            }
+            String code = "episode".equals(type) ? episodeCode() : "";
+            return code.isEmpty() ? remaining : remaining.isEmpty() ? code : code + "  \u00b7  " + remaining;
+        }
+
+        String posterCaption() {
+            if ("collection".equals(type)) return metaLine();
+            List<String> parts = new ArrayList<>();
+            if (year != null) parts.add(year.toString());
+            if ("show".equals(type) && leafCount != null && leafCount > 0) {
+                parts.add(leafCount + (leafCount == 1 ? " episode" : " episodes"));
+            } else if (durationText != null && !durationText.isEmpty()) {
+                parts.add(durationText);
+            }
+            if (offlineBytes != null && offlineBytes > 0L) parts.add(formatBytes(offlineBytes));
+            return join(parts, "  \u00b7  ");
+        }
+
         String metaLine() {
             return metaLine(0L);
         }

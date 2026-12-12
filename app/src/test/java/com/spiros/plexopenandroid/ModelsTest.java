@@ -7,6 +7,42 @@ import static org.junit.Assert.assertTrue;
 
 public final class ModelsTest {
     @Test
+    public void continueCaptionUsesNewestPositionAndRoundsUpMinutes() {
+        Models.MediaItem item = new Models.MediaItem();
+        item.type = "movie";
+        item.duration = 4_200_000L;
+        item.viewOffset = 599_000L;
+        assertEquals("1h 1m left", item.resumeCaption(0));
+        assertEquals("1h left", item.resumeCaption(600_000L));
+        assertEquals("2 min left", item.resumeCaption(4_130_000L));
+    }
+
+    @Test
+    public void nextEpisodeShowsItsCodeWithoutInventingProgress() {
+        Models.MediaItem item = new Models.MediaItem();
+        item.type = "episode";
+        item.parentIndex = 3;
+        item.index = 1;
+        assertEquals("S03E01", item.resumeCaption(0));
+        item.duration = 600_000L;
+        item.durationText = "10 min";
+        assertEquals("S03E01  \u00b7  10 min", item.resumeCaption(590_000L));
+        assertEquals("S03E01  \u00b7  8 min left", item.resumeCaption(120_000L));
+    }
+
+    @Test
+    public void posterKeepsOfflineSizeAndCollectionCount() {
+        Models.MediaItem item = new Models.MediaItem();
+        item.year = 2026;
+        item.durationText = "2h";
+        item.offlineBytes = 1024L;
+        assertEquals("2026  \u00b7  2h  \u00b7  1.0 KB", item.posterCaption());
+        item.type = "collection";
+        item.childCount = 5;
+        assertEquals("5 items", item.posterCaption());
+    }
+
+    @Test
     public void watchedReplayKeepsItsResumeProgress() {
         Models.MediaItem item = new Models.MediaItem();
         item.duration = 600_000L;

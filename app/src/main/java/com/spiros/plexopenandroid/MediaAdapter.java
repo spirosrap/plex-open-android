@@ -5,6 +5,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -27,6 +28,7 @@ import java.util.Objects;
 final class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.Holder> {
     interface Listener {
         void onItemSelected(Models.MediaItem item);
+        void onPlay(Models.MediaItem item);
         void onCollectionActions(View anchor, Models.MediaItem item);
     }
 
@@ -81,12 +83,9 @@ final class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.Holder> {
     @NonNull
     @Override
     public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        int pad = dp(parent, 8);
         LinearLayout root = new LinearLayout(parent.getContext());
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(pad, pad, pad, pad);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setBackground(roundedShape(palette.surface, dp(parent, 8), palette.line));
         root.setForeground(new RippleDrawable(
                 ColorStateList.valueOf(Color.argb(palette.dark ? 48 : 30, 255, 255, 255)),
                 null,
@@ -98,11 +97,11 @@ final class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.Holder> {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        int cardMargin = dp(parent, 4);
-        rootParams.setMargins(cardMargin, cardMargin, cardMargin, cardMargin);
+        int cardMargin = dp(parent, 6);
+        rootParams.setMargins(cardMargin, dp(parent, 4), cardMargin, dp(parent, 14));
         root.setLayoutParams(rootParams);
 
-        FrameLayout posterFrame = new PosterFrame(parent.getContext());
+        PosterFrame posterFrame = new PosterFrame(parent.getContext());
         posterFrame.setBackground(roundedShape(palette.poster, dp(parent, 7), Color.TRANSPARENT));
         posterFrame.setClipToOutline(true);
         LinearLayout.LayoutParams posterParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -120,94 +119,93 @@ final class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.Holder> {
         poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
         posterFrame.addView(poster, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        TextView collectionBadge = new TextView(parent.getContext());
-        collectionBadge.setText("Collection");
-        collectionBadge.setTextColor(palette.onAccent);
-        collectionBadge.setTextSize(10);
-        collectionBadge.setTypeface(Typeface.DEFAULT_BOLD);
-        collectionBadge.setBackground(roundedShape(palette.accent, dp(parent, 4), Color.TRANSPARENT));
-        collectionBadge.setPadding(dp(parent, 6), dp(parent, 3), dp(parent, 6), dp(parent, 3));
-        FrameLayout.LayoutParams badgeParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
-        badgeParams.setMargins(dp(parent, 8), dp(parent, 8), 0, 0);
-        posterFrame.addView(collectionBadge, badgeParams);
-
-        TextView myListBadge = new TextView(parent.getContext());
-        myListBadge.setText("My List");
-        myListBadge.setTextColor(Color.WHITE);
-        myListBadge.setTextSize(10);
-        myListBadge.setTypeface(Typeface.DEFAULT_BOLD);
-        myListBadge.setBackground(roundedShape(palette.highlight, dp(parent, 4), Color.TRANSPARENT));
-        myListBadge.setPadding(dp(parent, 6), dp(parent, 3), dp(parent, 6), dp(parent, 3));
-        FrameLayout.LayoutParams myListBadgeParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP | Gravity.END
-        );
-        myListBadgeParams.setMargins(0, dp(parent, 8), dp(parent, 8), 0);
-        posterFrame.addView(myListBadge, myListBadgeParams);
-
-        TextView collectionMenu = new TextView(parent.getContext());
-        collectionMenu.setText("...");
-        collectionMenu.setGravity(Gravity.CENTER);
-        collectionMenu.setTextColor(palette.ink);
-        collectionMenu.setTextSize(18);
-        collectionMenu.setTypeface(Typeface.DEFAULT_BOLD);
-        collectionMenu.setBackground(roundedShape(palette.surface, dp(parent, 6), palette.line));
-        collectionMenu.setClickable(true);
-        collectionMenu.setFocusable(true);
-        FrameLayout.LayoutParams menuParams = new FrameLayout.LayoutParams(dp(parent, 42), dp(parent, 38), Gravity.TOP | Gravity.END);
-        menuParams.setMargins(0, dp(parent, 8), dp(parent, 8), 0);
-        posterFrame.addView(collectionMenu, menuParams);
+        LinearLayout badges = new LinearLayout(parent.getContext());
+        badges.setPadding(dp(parent, 8), dp(parent, 8), 0, 0);
+        ImageView watched = badge(badges, R.drawable.ic_check, "Watched", palette.accent, palette.onAccent);
+        ImageView saved = badge(badges, R.drawable.ic_bookmark, "My List", 0xcc101113, Color.WHITE);
+        ImageView queued = badge(badges, R.drawable.ic_list_video, "Queue", 0xcc101113, Color.WHITE);
+        posterFrame.addView(badges, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        ImageView collectionMenu = overlayButton(posterFrame, R.drawable.ic_ellipsis, Gravity.TOP | Gravity.END);
+        ImageView play = overlayButton(posterFrame, R.drawable.ic_play, Gravity.BOTTOM | Gravity.END);
 
         ProgressBar progress = new ProgressBar(parent.getContext(), null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(false);
         progress.setMax(100);
-        progress.setProgressTintList(ColorStateList.valueOf(palette.highlight));
-        progress.setProgressBackgroundTintList(ColorStateList.valueOf(palette.progressTrack));
-        FrameLayout.LayoutParams progressParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(parent, 5), Gravity.BOTTOM);
-        progressParams.setMargins(dp(parent, 8), 0, dp(parent, 8), dp(parent, 8));
+        progress.setProgressTintList(ColorStateList.valueOf(palette.accent));
+        progress.setProgressBackgroundTintList(ColorStateList.valueOf(0x90ffffff));
+        FrameLayout.LayoutParams progressParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(parent, 6), Gravity.BOTTOM);
         posterFrame.addView(progress, progressParams);
 
         TextView title = new TextView(parent.getContext());
         title.setTextColor(palette.ink);
-        title.setTextSize(14);
+        title.setTextSize(15);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setMaxLines(2);
-        title.setMinHeight(dp(parent, 40));
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setIncludeFontPadding(false);
 
         TextView meta = new TextView(parent.getContext());
         meta.setTextColor(palette.muted);
         meta.setTextSize(12);
-        meta.setMaxLines(1);
-        meta.setMinHeight(dp(parent, 20));
+        meta.setMaxLines(2);
+        meta.setEllipsize(TextUtils.TruncateAt.END);
+        meta.setPadding(0, dp(parent, 3), 0, 0);
 
         root.addView(posterFrame);
         root.addView(title, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(meta, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return new Holder(root, posterFrame, poster, fallback, collectionBadge, myListBadge, collectionMenu, progress, title, meta);
+        return new Holder(root, posterFrame, poster, fallback, watched, saved, queued, collectionMenu, play, progress, title, meta);
+    }
+
+    private static ImageView badge(LinearLayout row, int icon, String label, int fill, int ink) {
+        ImageView badge = new ImageView(row.getContext());
+        badge.setImageResource(icon);
+        badge.setColorFilter(ink);
+        badge.setContentDescription(label);
+        int inset = dp(row, 4);
+        badge.setPadding(inset, inset, inset, inset);
+        badge.setBackground(roundedShape(fill, dp(row, 12), Color.TRANSPARENT));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(row, 24), dp(row, 24));
+        params.setMarginEnd(inset);
+        row.addView(badge, params);
+        return badge;
+    }
+
+    private static ImageView overlayButton(FrameLayout frame, int icon, int gravity) {
+        ImageView button = new ImageView(frame.getContext());
+        button.setImageResource(icon);
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setFocusable(true);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x55ffffff),
+                roundedShape(0xaa0a0a0c, dp(frame, 24), 0x88ffffff), null));
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(dp(frame, 48), dp(frame, 48), gravity);
+        int margin = dp(frame, 9);
+        params.setMargins(margin, margin, margin, margin);
+        frame.addView(button, params);
+        return button;
     }
 
     @Override
     public void onBindViewHolder(@NonNull Holder holder, int position) {
         Models.MediaItem item = differ.getCurrentList().get(position).item;
         holder.title.setText(item.cardTitle());
-        holder.meta.setText(item.metaLine());
+        holder.meta.setText(item.posterCaption());
+        holder.meta.setVisibility(holder.meta.length() == 0 ? View.GONE : View.VISIBLE);
+        holder.posterFrame.landscape = "episode".equals(item.type);
+        holder.posterFrame.requestLayout();
         int progress = item.progressPercent();
         holder.progress.setProgress(progress);
         holder.progress.setVisibility(progress > 0 ? View.VISIBLE : View.GONE);
         boolean collection = "collection".equals(item.type);
-        holder.collectionBadge.setVisibility(collection ? View.VISIBLE : View.GONE);
-        if (collection) {
-            holder.collectionBadge.bringToFront();
-        }
-        boolean listBadge = item.inMyList || item.inPlayQueue;
-        holder.myListBadge.setText(item.inMyList && item.inPlayQueue
-                ? "My List + Queue"
-                : item.inPlayQueue ? "Queue" : "My List");
-        holder.myListBadge.setVisibility(listBadge ? View.VISIBLE : View.GONE);
-        if (listBadge) {
-            holder.myListBadge.bringToFront();
-        }
+        holder.watched.setVisibility(progress == 0 && item.viewCount != null && item.viewCount > 0 ? View.VISIBLE : View.GONE);
+        holder.saved.setVisibility(item.inMyList ? View.VISIBLE : View.GONE);
+        holder.queued.setVisibility(item.inPlayQueue ? View.VISIBLE : View.GONE);
+        holder.play.setVisibility(item.canPlay() ? View.VISIBLE : View.GONE);
+        holder.play.setContentDescription((progress > 0 ? "Resume " : "Play ") + item.displayTitle());
+        holder.play.setOnClickListener(v -> {
+            int selected = holder.getBindingAdapterPosition();
+            if (selected != RecyclerView.NO_POSITION) listener.onPlay(itemAt(selected));
+        });
         boolean collectionActions = collection && !item.smart;
         holder.collectionMenu.setVisibility(collectionActions ? View.VISIBLE : View.GONE);
         holder.collectionMenu.setContentDescription("Actions for " + item.displayTitle());
@@ -242,6 +240,7 @@ final class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.Holder> {
         imageLoader.clear(holder.poster);
         holder.root.setOnClickListener(null);
         holder.collectionMenu.setOnClickListener(null);
+        holder.play.setOnClickListener(null);
         super.onViewRecycled(holder);
     }
 
@@ -251,6 +250,7 @@ final class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.Holder> {
     }
 
     private static final class PosterFrame extends FrameLayout {
+        boolean landscape;
         PosterFrame(android.content.Context context) {
             super(context);
         }
@@ -258,7 +258,7 @@ final class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.Holder> {
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             int width = MeasureSpec.getSize(widthMeasureSpec);
-            int height = Math.max(1, width * 3 / 2);
+            int height = Math.max(1, landscape ? width * 9 / 16 : width * 3 / 2);
             super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
         }
     }
@@ -280,6 +280,8 @@ final class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.Holder> {
                     + Objects.toString(item.type, "") + "\n"
                     + item.smart + "\n"
                     + item.progressPercent() + "\n"
+                    + item.viewCount + "\n"
+                    + item.canPlay() + "\n"
                     + item.inMyList + "\n"
                     + item.inPlayQueue;
         }
@@ -287,24 +289,30 @@ final class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.Holder> {
 
     static final class Holder extends RecyclerView.ViewHolder {
         final LinearLayout root;
-        final FrameLayout posterFrame;
+        final PosterFrame posterFrame;
         final ImageView poster;
         final TextView fallback;
-        final TextView collectionBadge;
-        final TextView myListBadge;
-        final TextView collectionMenu;
+        final ImageView watched;
+        final ImageView saved;
+        final ImageView queued;
+        final ImageView collectionMenu;
+        final ImageView play;
         final ProgressBar progress;
         final TextView title;
         final TextView meta;
 
-        Holder(LinearLayout root, FrameLayout posterFrame, ImageView poster, TextView fallback, TextView collectionBadge, TextView myListBadge, TextView collectionMenu, ProgressBar progress, TextView title, TextView meta) {
+        Holder(LinearLayout root, PosterFrame posterFrame, ImageView poster, TextView fallback,
+               ImageView watched, ImageView saved, ImageView queued, ImageView collectionMenu,
+               ImageView play, ProgressBar progress, TextView title, TextView meta) {
             super(root);
             this.root = root;
             this.posterFrame = posterFrame;
             this.poster = poster;
             this.fallback = fallback;
-            this.collectionBadge = collectionBadge;
-            this.myListBadge = myListBadge;
+            this.watched = watched;
+            this.saved = saved;
+            this.queued = queued;
+            this.play = play;
             this.collectionMenu = collectionMenu;
             this.progress = progress;
             this.title = title;
@@ -313,10 +321,6 @@ final class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.Holder> {
     }
 
     private static int dp(View view, int value) {
-        return Math.round(value * view.getResources().getDisplayMetrics().density);
-    }
-
-    private static int dp(ViewGroup view, int value) {
         return Math.round(value * view.getResources().getDisplayMetrics().density);
     }
 

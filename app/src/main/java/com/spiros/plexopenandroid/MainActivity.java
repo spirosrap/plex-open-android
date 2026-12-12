@@ -56,6 +56,7 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -84,6 +85,7 @@ import androidx.media3.session.SessionToken;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.ConcatAdapter;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.gson.JsonObject;
@@ -119,6 +121,7 @@ public final class MainActivity extends android.app.Activity {
     private static final int REQUEST_DOWNLOAD_NOTIFICATIONS = 4202;
     private static final String PREF_LIBRARY_KEY = "browse_library_key";
     private static final String PREF_VIEW_MODE = "browse_view_mode";
+    private static final String PREF_RESUME_ROW = "browse_resume_row";
     private static final String PREF_SORT_MODE = "browse_sort_mode";
     private static final String PREF_GENRE_PREFIX = "browse_genre_";
     private static final String PREF_AUTOPLAY_NEXT = "playback_autoplay_next";
@@ -159,7 +162,19 @@ public final class MainActivity extends android.app.Activity {
     private LinearLayout librariesRow;
     private HorizontalScrollView modeScroll;
     private TextView titleView;
-    private TextView subtitleView;
+    private String serverLabel = "Media server";
+    private ImageButton downloadsButton;
+    private ImageButton filtersButton;
+    private LinearLayout filters;
+    private LinearLayout searchRow;
+    private EditText searchField;
+    private LinearLayout resumeSection;
+    private LinearLayout resumeRow;
+    private HorizontalScrollView resumeScroll;
+    private int resumeGeneration;
+    private int navigationGeneration;
+    private android.window.OnBackInvokedCallback browseBack;
+    private boolean episodeGrid;
     private TextView statusView;
     private Button continueButton;
     private Button recentButton;
@@ -168,10 +183,11 @@ public final class MainActivity extends android.app.Activity {
     private Button collectionsButton;
     private Button myListButton;
     private Button queueButton;
+    private Button moreButton;
     private Button loadMoreButton;
-    private Button backButton;
-    private Button scanButton;
-    private Button surpriseButton;
+    private ImageButton backButton;
+    private ImageButton scanButton;
+    private ImageButton surpriseButton;
     private Button manageDownloadsButton;
     private Spinner genreSpinner;
     private Spinner sortSpinner;
@@ -419,11 +435,36 @@ public final class MainActivity extends android.app.Activity {
             closePlayer();
             return;
         }
+        if (searchRow != null && searchRow.isShown()) {
+            showSearch(false);
+            return;
+        }
+        if (filters != null && filters.getVisibility() == View.VISIBLE) {
+            filters.setVisibility(View.GONE);
+            updateToolbarState();
+            return;
+        }
         if (!backStack.isEmpty()) {
             restoreScreen(backStack.pop());
             return;
         }
         super.onBackPressed();
+    }
+
+    // Let the system handle the root gesture and intercept only in-app navigation.
+    private void syncBackGesture() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        boolean handle = isPlayerOpen() || !backStack.isEmpty()
+                || (searchRow != null && searchRow.getVisibility() == View.VISIBLE)
+                || (filters != null && filters.getVisibility() == View.VISIBLE);
+        if (handle && browseBack == null) {
+            browseBack = this::onBackPressed;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, browseBack);
+        } else if (!handle && browseBack != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(browseBack);
+            browseBack = null;
+        }
     }
 
     @Override
@@ -432,6 +473,8 @@ public final class MainActivity extends android.app.Activity {
         if (gridLayoutManager != null) {
             gridLayoutManager.setSpanCount(spanCount());
             gridLayoutManager.setInitialPrefetchItemCount(spanCount() * 2);
+            sizeResumeCards();
+            updateToolbarState();
         }
     }
 
@@ -733,63 +776,117 @@ public final class MainActivity extends android.app.Activity {
     }
 
     private void showLogin(@Nullable String message) {
+        backStack.clear();
+        navigationGeneration++;
+        resumeGeneration++;
+        libraryRequestGeneration++;
+        if (searchRow != null) searchRow.setVisibility(View.GONE);
+        if (filters != null) filters.setVisibility(View.GONE);
+        syncBackGesture();
+        FrameLayout scene = new FrameLayout(this);
+        scene.setBackgroundColor(colorPaper());
+        ImageView image = new ImageView(this);
+        image.setScaleType(ImageView.ScaleType.MATRIX);
+        image.setImageResource(R.drawable.open_air_cinema);
+        scene.addView(image, new FrameLayout.LayoutParams(-1, -1));
+        scene.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int height = Math.round((b - t) * 0.62f);
+            FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) image.getLayoutParams();
+            if (params.height != height) {
+                params.height = height;
+                image.setLayoutParams(params);
+            }
+            Drawable art = image.getDrawable();
+            float scale = Math.max((float) (r - l) / art.getIntrinsicWidth(), (float) height / art.getIntrinsicHeight());
+            android.graphics.Matrix crop = new android.graphics.Matrix();
+            crop.setScale(scale, scale);
+            crop.postTranslate((r - l - art.getIntrinsicWidth() * scale) * 0.81f,
+                    (height - art.getIntrinsicHeight() * scale) * 0.5f);
+            image.setImageMatrix(crop);
+        });
+        GradientDrawable shade = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{colorPaper() & 0x00ffffff, colorPaper() & 0x00ffffff, colorPaper() & 0x00ffffff,
+                        colorPaper() & 0x55ffffff, colorPaper()});
+        image.setForeground(shade);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        root.setPadding(dp(24), dp(24), dp(24), dp(24));
-        root.setBackgroundColor(colorPaper());
-
-        TextView mark = text("PO", 15, true);
-        mark.setGravity(Gravity.CENTER);
-        mark.setTextColor(palette.onAccent);
-        mark.setBackground(roundedBackground(colorAccent(), colorAccent(), 8));
-        LinearLayout.LayoutParams loginMarkParams = new LinearLayout.LayoutParams(dp(52), dp(52));
-        loginMarkParams.setMargins(0, 0, 0, dp(12));
-        root.addView(mark, loginMarkParams);
-
-        TextView title = text("Plex Open", 28, true);
-        title.setGravity(Gravity.CENTER);
-        root.addView(title, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView version = text("Version " + BuildConfig.VERSION_NAME, 12, false);
-        version.setGravity(Gravity.CENTER);
-        version.setTextColor(colorMuted());
-        root.addView(version, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView hint = text("Connect to your Plex Open Web server", 14, false);
-        hint.setGravity(Gravity.CENTER);
-        hint.setTextColor(colorMuted());
-        LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hintParams.setMargins(0, dp(4), 0, dp(22));
-        root.addView(hint, hintParams);
-
-        TextView themeLabel = text("Color theme", 13, true);
-        themeLabel.setTextColor(colorMuted());
-        root.addView(themeLabel);
+        root.setPadding(dp(24), dp(36), dp(24), dp(18));
+        scroll.addView(root);
+        scene.addView(scroll, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER_HORIZONTAL));
+        scene.setOnApplyWindowInsetsListener((v, insets) -> {
+            int keyboard = Build.VERSION.SDK_INT >= 30 ? insets.getInsets(WindowInsets.Type.ime()).bottom
+                    : insets.getSystemWindowInsetBottom();
+            scroll.setPadding(0, 0, 0, keyboard);
+            return insets;
+        });
         Spinner theme = themeSpinner();
-        root.addView(theme, fieldParams());
-
-        EditText url = edit("Server URL");
+        LinearLayout.LayoutParams themeParams = new LinearLayout.LayoutParams(dp(126), dp(48));
+        themeParams.gravity = Gravity.END;
+        root.addView(theme, themeParams);
+        root.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(0, dp(28), 0, 0);
+        LinearLayout.LayoutParams formParams = new LinearLayout.LayoutParams(-1, -2);
+        formParams.gravity = Gravity.CENTER_HORIZONTAL;
+        root.addView(form, formParams);
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int width = Math.min(dp(440), Math.max(1, r - l - dp(48)));
+            if (formParams.width != width) {
+                formParams.width = width;
+                form.setLayoutParams(formParams);
+            }
+            boolean compact = b - t < dp(730) || scroll.getPaddingBottom() > 0;
+            image.setAlpha(compact ? 0.23f : 1f);
+        });
+        TextView title = brand(29);
+        title.setPadding(0, 0, 0, dp(25));
+        form.addView(title);
+        form.addView(text("Server URL", 14, true));
+        EditText url = edit("https://");
         url.setSingleLine(true);
-        url.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
+        url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        url.setImeOptions(EditorInfo.IME_ACTION_NEXT);
         url.setText(api.baseUrl());
-        root.addView(url, fieldParams());
-
-        EditText password = edit("Password");
+        form.addView(url, fieldParams());
+        form.addView(text("Password", 14, true));
+        FrameLayout field = new FrameLayout(this);
+        EditText password = edit("Enter password");
         password.setSingleLine(true);
         password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         password.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        root.addView(password, fieldParams());
-
+        password.setPadding(dp(12), 0, dp(50), 0);
+        field.addView(password, new FrameLayout.LayoutParams(-1, -1));
+        ImageButton reveal = tool(R.drawable.ic_eye, "Show password");
+        reveal.setOnClickListener(v -> {
+            boolean hide = password.getTransformationMethod() == null;
+            int cursor = password.getSelectionEnd();
+            password.setTransformationMethod(hide ? android.text.method.PasswordTransformationMethod.getInstance() : null);
+            password.setSelection(Math.max(0, cursor));
+            setTool(reveal, hide ? R.drawable.ic_eye : R.drawable.ic_eye_off, hide ? "Show password" : "Hide password");
+        });
+        field.addView(reveal, new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END));
+        form.addView(field, fieldParams());
         TextView error = text(message == null ? "" : message, 13, false);
         error.setTextColor(palette.danger);
-        root.addView(error, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
-
+        error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        error.setMinHeight(dp(22));
+        form.addView(error, new LinearLayout.LayoutParams(-1, -2));
         Button signIn = button("Sign in");
+        signIn.setTextSize(16);
         stylePrimaryButton(signIn);
-        root.addView(signIn, fieldParams());
+        form.addView(signIn, fieldParams());
+        TextView version = text("Version " + BuildConfig.VERSION_NAME, 12, false);
+        version.setGravity(Gravity.CENTER);
+        version.setTextColor(colorMuted());
+        version.setPadding(0, dp(20), 0, 0);
+        form.addView(version, new LinearLayout.LayoutParams(-1, -2));
 
         View.OnClickListener login = view -> {
+            if (!signIn.isEnabled()) return;
             String serverUrl = url.getText().toString();
             String pass = password.getText().toString();
             if (serverUrl.trim().isEmpty()) {
@@ -797,7 +894,11 @@ public final class MainActivity extends android.app.Activity {
                 return;
             }
             signIn.setEnabled(false);
-            error.setText("Signing in...");
+            dismissKeyboard();
+            password.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+            setTool(reveal, R.drawable.ic_eye, "Show password");
+            signIn.setText("Signing in...");
+            error.setText("");
             api.clearSession();
             api.setBaseUrl(serverUrl);
             runTask(null, () -> {
@@ -810,6 +911,7 @@ public final class MainActivity extends android.app.Activity {
                 return response;
             }, ok -> showApp(null), throwable -> {
                 signIn.setEnabled(true);
+                signIn.setText("Sign in");
                 error.setText(throwable.getMessage());
             });
         };
@@ -821,7 +923,7 @@ public final class MainActivity extends android.app.Activity {
             }
             return false;
         });
-        setContentView(root);
+        setContentView(scene);
         applyFullscreen();
     }
 
@@ -844,121 +946,139 @@ public final class MainActivity extends android.app.Activity {
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(colorPaper());
-        root.setPadding(dp(10), dp(8), dp(10), dp(6));
+        root.setPadding(dp(10), dp(8), dp(10), 0);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && insets.getDisplayCutout() != null) {
+                android.view.DisplayCutout cutout = insets.getDisplayCutout();
+                v.setPadding(cutout.getSafeInsetLeft() + dp(10), cutout.getSafeInsetTop(),
+                        cutout.getSafeInsetRight() + dp(10), 0);
+            } else {
+                v.setPadding(dp(10), dp(6), dp(10), 0);
+            }
+            return insets;
+        });
 
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView mark = text("PO", 12, true);
-        mark.setGravity(Gravity.CENTER);
-        mark.setTextColor(palette.onAccent);
-        mark.setBackground(roundedBackground(colorAccent(), colorAccent(), 7));
-        LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(dp(38), dp(38));
-        markParams.setMargins(0, 0, dp(10), 0);
-        header.addView(mark, markParams);
-        LinearLayout brandBlock = new LinearLayout(this);
-        brandBlock.setOrientation(LinearLayout.VERTICAL);
-        TextView brand = text("Plex Open", 20, true);
-        brand.setTextColor(colorInk());
-        brandBlock.addView(brand);
-        subtitleView = text("Media server  |  v" + BuildConfig.VERSION_NAME, 11, false);
-        subtitleView.setTextColor(colorMuted());
-        brandBlock.addView(subtitleView);
-        header.addView(brandBlock, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Button appMenu = compactButton("...");
-        appMenu.setTextSize(18);
-        appMenu.setContentDescription("App options");
+        LinearLayout header = horizontal();
+        header.setPadding(dp(6), 0, 0, 0);
+        header.addView(brand(20), new LinearLayout.LayoutParams(0, -2, 1));
+        ImageButton find = tool(R.drawable.ic_search, "Search");
+        find.setOnClickListener(v -> showSearch(!searchRow.isShown()));
+        header.addView(find, toolParams());
+        downloadsButton = tool(R.drawable.ic_download, "Downloads");
+        downloadsButton.setOnClickListener(v -> {
+            for (Models.Library library : libraries) {
+                if (DownloadsLibrary.matches(library)) {
+                    selectLibrary(library);
+                    return;
+                }
+            }
+        });
+        header.addView(downloadsButton, toolParams());
+        ImageButton appMenu = tool(R.drawable.ic_settings, "Settings");
         appMenu.setOnClickListener(this::showAppMenu);
-        header.addView(appMenu, new LinearLayout.LayoutParams(dp(44), dp(40)));
-        root.addView(header, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+        header.addView(appMenu, toolParams());
+        root.addView(header, new LinearLayout.LayoutParams(-1, dp(54)));
+
+        searchRow = horizontal();
+        searchRow.setVisibility(View.GONE);
+        searchField = edit("Search movies and shows");
+        searchField.setSingleLine(true);
+        searchField.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        searchRow.addView(searchField, new LinearLayout.LayoutParams(0, dp(48), 1));
+        ImageButton submit = tool(R.drawable.ic_search, "Run search");
+        ImageButton cancel = tool(R.drawable.ic_x, "Close search");
+        cancel.setOnClickListener(v -> showSearch(false));
+        submit.setOnClickListener(v -> {
+            String query = searchField.getText().toString().trim();
+            if (query.length() < 2) {
+                searchField.setError("Enter at least two characters.");
+                return;
+            }
+            showSearch(false);
+            search(query);
+        });
+        searchField.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId != EditorInfo.IME_ACTION_SEARCH) return false;
+            submit.performClick();
+            return true;
+        });
+        searchRow.addView(submit, toolParams());
+        searchRow.addView(cancel, toolParams());
+        root.addView(searchRow, new LinearLayout.LayoutParams(-1, dp(54)));
 
         HorizontalScrollView libraryScroll = new HorizontalScrollView(this);
         libraryScroll.setHorizontalScrollBarEnabled(false);
-        librariesRow = new LinearLayout(this);
-        librariesRow.setOrientation(LinearLayout.HORIZONTAL);
+        librariesRow = horizontal();
         libraryScroll.addView(librariesRow);
-        root.addView(libraryScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout nav = new LinearLayout(this);
-        nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setGravity(Gravity.CENTER_VERTICAL);
-        backButton = compactButton("<");
-        backButton.setContentDescription("Back");
-        backButton.setOnClickListener(v -> {
-            if (!backStack.isEmpty()) {
-                restoreScreen(backStack.pop());
-            }
-        });
-        nav.addView(backButton, new LinearLayout.LayoutParams(dp(44), dp(40)));
-        titleView = text(currentTitle, 20, true);
-        titleView.setMaxLines(1);
-        titleView.setEllipsize(TextUtils.TruncateAt.END);
-        nav.addView(titleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        scanButton = compactButton("Scan");
-        scanButton.setContentDescription("Scan current Plex library");
-        scanButton.setOnClickListener(v -> scanCurrentLibrary());
-        nav.addView(scanButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
-        root.addView(nav, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
-
-        LinearLayout searchRow = new LinearLayout(this);
-        searchRow.setOrientation(LinearLayout.HORIZONTAL);
-        EditText search = edit("Search");
-        search.setSingleLine(true);
-        search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        Button searchButton = button("Search");
-        stylePrimaryButton(searchButton);
-        LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(0, dp(42), 1);
-        searchParams.setMargins(0, 0, dp(6), 0);
-        searchRow.addView(search, searchParams);
-        searchRow.addView(searchButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)));
-        LinearLayout.LayoutParams searchRowParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
-        searchRowParams.setMargins(0, dp(2), 0, dp(6));
-        root.addView(searchRow, searchRowParams);
-
-        View.OnClickListener doSearch = v -> {
-            dismissKeyboard();
-            search(search.getText().toString());
-        };
-        searchButton.setOnClickListener(doSearch);
-        search.setOnEditorActionListener((view, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                doSearch.onClick(searchButton);
-                return true;
-            }
-            return false;
-        });
+        root.addView(libraryScroll, new LinearLayout.LayoutParams(-1, -2));
+        View divider = new View(this);
+        divider.setBackgroundColor(palette.line);
+        root.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
 
         LinearLayout toolbar = new LinearLayout(this);
         toolbar.setOrientation(LinearLayout.VERTICAL);
+        toolbar.setPadding(dp(6), dp(8), dp(6), dp(8));
+        resumeSection = new LinearLayout(this);
+        resumeSection.setOrientation(LinearLayout.VERTICAL);
+        resumeSection.setVisibility(View.GONE);
+        LinearLayout resumeHeader = horizontal();
+        resumeHeader.addView(text("Continue watching", 20, true), new LinearLayout.LayoutParams(0, -2, 1));
+        ImageButton more = tool(R.drawable.ic_chevron_right, "View all in progress");
+        more.setOnClickListener(v -> changeView("continue"));
+        resumeHeader.addView(more, toolParams());
+        resumeSection.addView(resumeHeader);
+        resumeScroll = new HorizontalScrollView(this);
+        resumeScroll.setHorizontalScrollBarEnabled(false);
+        resumeRow = horizontal();
+        resumeScroll.addView(resumeRow);
+        resumeSection.addView(resumeScroll);
+        resumeSection.setPadding(0, 0, 0, dp(14));
+        toolbar.addView(resumeSection);
+
+        LinearLayout nav = horizontal();
+        backButton = tool(R.drawable.ic_arrow_left, "Back");
+        backButton.setOnClickListener(v -> {
+            if (!backStack.isEmpty()) restoreScreen(backStack.pop());
+        });
+        nav.addView(backButton, toolParams());
+        titleView = text(currentTitle, 21, true);
+        titleView.setMaxLines(2);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        nav.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
+        filtersButton = tool(R.drawable.ic_sliders_horizontal, "Sort and filter");
+        filtersButton.setOnClickListener(v -> {
+            filters.setVisibility(filters.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+            updateToolbarState();
+        });
+        nav.addView(filtersButton, toolParams());
+        manageDownloadsButton = compactButton("Manage");
+        manageDownloadsButton.setTextSize(14);
+        manageDownloadsButton.setPadding(dp(12), 0, dp(12), 0);
+        manageDownloadsButton.setContentDescription("Manage downloaded titles and device storage");
+        manageDownloadsButton.setOnClickListener(v -> openDownloadManager());
+        nav.addView(manageDownloadsButton, new LinearLayout.LayoutParams(-2, dp(44)));
+        surpriseButton = tool(R.drawable.ic_shuffle, "Surprise me");
+        surpriseButton.setOnClickListener(v -> surpriseMe());
+        nav.addView(surpriseButton, toolParams());
+        scanButton = tool(R.drawable.ic_refresh_cw, "Scan library");
+        scanButton.setOnClickListener(v -> scanCurrentLibrary());
+        nav.addView(scanButton, toolParams());
+        toolbar.addView(nav, new LinearLayout.LayoutParams(-1, -2));
+
         modeScroll = new HorizontalScrollView(this);
         modeScroll.setHorizontalScrollBarEnabled(false);
         modeScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        LinearLayout modeButtons = new LinearLayout(this);
-        modeButtons.setOrientation(LinearLayout.HORIZONTAL);
-        modeButtons.setGravity(Gravity.CENTER_VERTICAL);
-        continueButton = button("Continue");
-        recentButton = button("Recent");
-        allButton = button("All");
-        unwatchedButton = button("Unwatched");
-        collectionsButton = button("Collections");
-        myListButton = button("My List");
-        queueButton = button("Queue");
-        continueButton.setOnClickListener(v -> changeView("continue"));
-        recentButton.setOnClickListener(v -> changeView("recent"));
-        allButton.setOnClickListener(v -> changeView("all"));
-        unwatchedButton.setOnClickListener(v -> changeView("unwatched"));
-        collectionsButton.setOnClickListener(v -> changeView("collections"));
-        myListButton.setOnClickListener(v -> changeView("mylist"));
-        queueButton.setOnClickListener(v -> changeView("queue"));
-        for (Button modeButton : new Button[]{continueButton, recentButton, allButton, unwatchedButton, collectionsButton, myListButton, queueButton}) {
-            LinearLayout.LayoutParams modeParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
-            modeParams.setMargins(0, 0, dp(6), 0);
-            modeButtons.addView(modeButton, modeParams);
-        }
+        LinearLayout modeButtons = horizontal();
+        allButton = browseTab(modeButtons, "All", "all");
+        recentButton = browseTab(modeButtons, "Recent", "recent");
+        unwatchedButton = browseTab(modeButtons, "Unwatched", "unwatched");
+        continueButton = browseTab(modeButtons, "Continue", "continue");
+        collectionsButton = browseTab(modeButtons, "Collections", "collections");
+        myListButton = browseTab(modeButtons, "My List", "mylist");
+        queueButton = browseTab(modeButtons, "Queue", "queue");
+        moreButton = browseTab(modeButtons, "More", "all");
+        moreButton.setOnClickListener(this::showMoreViews);
         modeScroll.addView(modeButtons);
-        LinearLayout.LayoutParams modeScrollParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-        modeScrollParams.setMargins(0, 0, 0, dp(5));
-        toolbar.addView(modeScroll, modeScrollParams);
 
         genreSpinner = themedSpinner(new String[]{"All genres"});
         genreSpinner.setContentDescription("Genre");
@@ -1007,34 +1127,20 @@ public final class MainActivity extends android.app.Activity {
             public void onNothingSelected(android.widget.AdapterView<?> parent) {
             }
         });
-        LinearLayout sortRow = new LinearLayout(this);
-        sortRow.setOrientation(LinearLayout.HORIZONTAL);
-        sortRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams genreParams = new LinearLayout.LayoutParams(0, dp(42), 1);
-        genreParams.setMargins(0, 0, dp(5), 0);
-        sortRow.addView(genreSpinner, genreParams);
-        LinearLayout.LayoutParams sortParams = new LinearLayout.LayoutParams(0, dp(42), 1);
-        sortParams.setMargins(0, 0, dp(5), 0);
-        sortRow.addView(sortSpinner, sortParams);
-        manageDownloadsButton = compactButton("Manage");
-        manageDownloadsButton.setContentDescription("Manage downloaded titles and device storage");
-        manageDownloadsButton.setOnClickListener(v -> openDownloadManager());
-        LinearLayout.LayoutParams manageDownloadsParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                dp(42)
-        );
-        manageDownloadsParams.setMargins(0, 0, dp(5), 0);
-        sortRow.addView(manageDownloadsButton, manageDownloadsParams);
-        surpriseButton = compactButton("Surprise");
-        surpriseButton.setOnClickListener(v -> surpriseMe());
-        sortRow.addView(surpriseButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)));
-        toolbar.addView(sortRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
-        root.addView(toolbar);
-
+        filters = horizontal();
+        filters.setVisibility(View.GONE);
+        LinearLayout.LayoutParams genreParams = new LinearLayout.LayoutParams(0, dp(48), 1);
+        genreParams.setMarginEnd(dp(8));
+        filters.addView(genreSpinner, genreParams);
+        sortSpinner.setContentDescription("Sort");
+        filters.addView(sortSpinner, new LinearLayout.LayoutParams(0, dp(48), 1));
+        toolbar.addView(filters);
+        toolbar.addView(modeScroll, new LinearLayout.LayoutParams(-1, dp(48)));
         statusView = text("", 13, false);
         statusView.setTextColor(colorMuted());
-        statusView.setGravity(Gravity.CENTER_VERTICAL);
-        root.addView(statusView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(28)));
+        statusView.setPadding(0, dp(4), 0, dp(2));
+        statusView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        toolbar.addView(statusView, new LinearLayout.LayoutParams(-1, -2));
 
         RecyclerView recycler = new RecyclerView(this);
         recycler.setHasFixedSize(true);
@@ -1055,13 +1161,27 @@ public final class MainActivity extends android.app.Activity {
             public void onCollectionActions(View anchor, Models.MediaItem item) {
                 showLibraryCollectionActions(anchor, item);
             }
+            @Override
+            public void onPlay(Models.MediaItem item) {
+                playItem(item);
+            }
         }, palette);
-        recycler.setAdapter(adapter);
-        root.addView(recycler, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-
         loadMoreButton = button("Load more");
         loadMoreButton.setOnClickListener(v -> loadLibrary(true));
-        root.addView(loadMoreButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+        loadMoreButton.setVisibility(View.GONE);
+        FrameLayout footer = new FrameLayout(this);
+        footer.setPadding(dp(6), 0, dp(6), dp(18));
+        footer.addView(loadMoreButton, new FrameLayout.LayoutParams(-1, dp(48)));
+
+        // The artwork row and filters scroll away with the grid. Only the app bar stays fixed.
+        gridLayoutManager.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup() {
+            @Override
+            public int getSpanSize(int position) {
+                return position == 0 || position > adapter.getItemCount() ? gridLayoutManager.getSpanCount() : 1;
+            }
+        });
+        recycler.setAdapter(new ConcatAdapter(new SectionAdapter(toolbar), adapter, new SectionAdapter(footer)));
+        root.addView(recycler, new LinearLayout.LayoutParams(-1, 0, 1));
 
         setContentView(root);
         applyFullscreen();
@@ -1079,6 +1199,7 @@ public final class MainActivity extends android.app.Activity {
 
     private void showAppMenu(View anchor) {
         PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add(0, 20, 0, serverLabel + "  |  v" + BuildConfig.VERSION_NAME).setEnabled(false);
         android.view.MenuItem system = menu.getMenu().add(1, 1, 1, "Theme: System");
         android.view.MenuItem light = menu.getMenu().add(1, 2, 2, "Theme: Light");
         android.view.MenuItem dark = menu.getMenu().add(1, 3, 3, "Theme: Dark");
@@ -1087,12 +1208,19 @@ public final class MainActivity extends android.app.Activity {
         system.setChecked(selected == 1);
         light.setChecked(selected == 2);
         dark.setChecked(selected == 3);
+        menu.getMenu().add(2, 13, 4, "Continue watching row").setCheckable(true)
+                .setChecked(prefs.getBoolean(PREF_RESUME_ROW, true));
         if (offlineMode) {
             menu.getMenu().add(2, 12, 8, "Open Tailscale");
             menu.getMenu().add(2, 11, 9, "Reconnect now");
         }
         menu.getMenu().add(2, 10, 10, "Sign out");
         menu.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == 13) {
+                prefs.edit().putBoolean(PREF_RESUME_ROW, !item.isChecked()).apply();
+                refreshResumeRow();
+                return true;
+            }
             if (item.getItemId() == 10) {
                 logout();
                 return true;
@@ -1143,9 +1271,7 @@ public final class MainActivity extends android.app.Activity {
             showLogin(OfflineConnectionStatus.sessionExpiredMessage());
             return;
         }
-        if (start.server != null && start.server.friendlyName != null) {
-            subtitleView.setText(start.server.friendlyName + "  |  v" + BuildConfig.VERSION_NAME);
-        }
+        serverLabel = start.server == null ? "Media server" : Models.nonEmpty(start.server.friendlyName, "Media server");
         mediaDeletionEnabled = start.mediaDeletionEnabled;
         myListKeys.clear();
         if (start.ratingKeys != null) {
@@ -1159,7 +1285,7 @@ public final class MainActivity extends android.app.Activity {
         libraries = start.libraries == null ? new ArrayList<>() : new ArrayList<>(start.libraries);
         if (!offlineMode) {
             libraries.removeIf(DownloadsLibrary::matches);
-            libraries.add(0, DownloadsLibrary.create("Downloads"));
+            libraries.add(DownloadsLibrary.create("Downloads"));
         }
         if (libraries.isEmpty()) {
             renderLibraries();
@@ -1180,24 +1306,135 @@ public final class MainActivity extends android.app.Activity {
         selectLibrary(preferred == null ? libraries.get(0) : preferred, start.browse);
     }
 
+    private static final class SectionAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        private final View section;
+
+        SectionAdapter(View section) {
+            this.section = section;
+            section.setLayoutParams(new RecyclerView.LayoutParams(-1, -2));
+        }
+
+        @Override
+        public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int type) {
+            return new RecyclerView.ViewHolder(section) {};
+        }
+
+        @Override public int getItemCount() { return 1; }
+        @Override public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {}
+    }
+
+    private LinearLayout horizontal() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        return row;
+    }
+
+    private TextView brand(int size) {
+        TextView name = text("Plex Open", size, true);
+        name.setSingleLine();
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setGravity(Gravity.CENTER_VERTICAL);
+        Drawable mark = getDrawable(R.drawable.brand_mark);
+        mark.setBounds(0, 0, dp(size + 2), dp(size + 6));
+        name.setCompoundDrawablesRelative(mark, null, null, null);
+        name.setCompoundDrawablePadding(dp(10));
+        return name;
+    }
+
+    private LinearLayout.LayoutParams toolParams() {
+        return new LinearLayout.LayoutParams(dp(48), dp(48));
+    }
+
+    private void setTool(ImageButton button, int resource, String label) {
+        button.setImageResource(resource);
+        button.setContentDescription(label);
+        button.setTooltipText(label);
+    }
+
+    private ImageButton tool(int resource, String label) {
+        ImageButton button = new ImageButton(this);
+        setTool(button, resource, label);
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setColorFilter(colorMuted());
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(palette.line), null,
+                roundedShape(Color.WHITE, Color.TRANSPARENT, 24)));
+        return button;
+    }
+
+    private void showSearch(boolean open) {
+        searchRow.setVisibility(open ? View.VISIBLE : View.GONE);
+        syncBackGesture();
+        if (open) {
+            searchField.setHint(localCatalogActive() ? "Search downloads" : "Search movies and shows");
+            searchField.requestFocus();
+            searchField.post(() -> getSystemService(InputMethodManager.class)
+                    .showSoftInput(searchField, InputMethodManager.SHOW_IMPLICIT));
+        } else {
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(searchField.getWindowToken(), 0);
+            searchField.clearFocus();
+            searchField.setText("");
+            searchField.setError(null);
+        }
+    }
+
+    private Button browseTab(LinearLayout row, String label, String mode) {
+        Button tab = compactButton(label);
+        tab.setTextSize(14);
+        tab.setSingleLine();
+        tab.setOnClickListener(v -> changeView(mode));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(48));
+        params.setMarginEnd(dp(10));
+        row.addView(tab, params);
+        return tab;
+    }
+
+    private String libraryLabel(Models.Library library) {
+        if (DownloadsLibrary.matches(library)) return library.label();
+        if ("movie".equals(library.type) || "show".equals(library.type)) {
+            for (Models.Library other : libraries) {
+                if (!DownloadsLibrary.matches(other) && library.type.equals(other.type)
+                        && !Objects.equals(library.key, other.key)) return library.label();
+            }
+            return "movie".equals(library.type) ? "Movies" : "TV Shows";
+        }
+        return library.label();
+    }
+
+    private void showMoreViews(View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        Button[] choices = {continueButton, collectionsButton, myListButton, queueButton};
+        for (Button choice : choices) {
+            menu.getMenu().add(choice.getText()).setCheckable(true).setChecked(choice.isSelected())
+                    .setOnMenuItemClickListener(item -> choice.performClick());
+        }
+        menu.show();
+    }
+
     private void renderLibraries() {
         librariesRow.removeAllViews();
         for (Models.Library library : libraries) {
-            Button item = button(library.label());
-            item.setOnClickListener(v -> selectLibrary(library));
-            boolean selected = selectedLibrary != null
-                    && library.key != null
-                    && library.key.equals(selectedLibrary.key);
-            styleButton(
-                    item,
-                    selected ? colorAccent() : palette.surface,
-                    selected ? palette.onAccent : colorInk(),
-                    selected ? colorAccent() : palette.line
-            );
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
-            params.setMargins(0, dp(6), dp(8), dp(6));
-            librariesRow.addView(item, params);
+            if (DownloadsLibrary.matches(library)) continue;
+            Button tab = compactButton(libraryLabel(library));
+            tab.setTextSize(15);
+            tab.setSingleLine();
+            tab.setTooltipText(library.label());
+            tab.setOnClickListener(v -> selectLibrary(library));
+            boolean selected = selectedLibrary != null && Objects.equals(library.key, selectedLibrary.key);
+            styleModeButton(tab, selected);
+            int icon = "show".equals(library.type) ? R.drawable.ic_tv : R.drawable.ic_film;
+            Drawable symbol = getDrawable(icon).mutate();
+            symbol.setTint(selected ? palette.accentText() : colorMuted());
+            symbol.setBounds(0, 0, dp(18), dp(18));
+            tab.setCompoundDrawablesRelative(symbol, null, null, null);
+            tab.setCompoundDrawablePadding(dp(8));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(48));
+            params.setMarginEnd(dp(12));
+            librariesRow.addView(tab, params);
         }
+        librariesRow.setVisibility(librariesRow.getChildCount() == 0 ? View.GONE : View.VISIBLE);
+        downloadsButton.setColorFilter(localCatalogActive() ? palette.accentText() : colorMuted());
+        downloadsButton.setSelected(localCatalogActive());
     }
 
     private void selectLibrary(Models.Library library) {
@@ -1205,6 +1442,11 @@ public final class MainActivity extends android.app.Activity {
     }
 
     private void selectLibrary(Models.Library library, Models.BrowseResponse initialBrowse) {
+        showSearch(false);
+        navigationGeneration++;
+        hideResumeRow();
+        filters.setVisibility(View.GONE);
+        gridLayoutManager.scrollToPositionWithOffset(0, 0);
         libraryRequestGeneration++;
         libraryLoadingMore = false;
         selectedLibrary = library;
@@ -1212,7 +1454,7 @@ public final class MainActivity extends android.app.Activity {
                 ? ""
                 : normalizeGenreKey(prefs.getString(PREF_GENRE_PREFIX + library.key, ""));
         genres.clear();
-        currentTitle = library.label();
+        currentTitle = libraryLabel(library);
         libraryMode = true;
         loadedCount = 0;
         totalCount = 0;
@@ -1296,8 +1538,14 @@ public final class MainActivity extends android.app.Activity {
         if (selectedLibrary != null) {
             backStack.clear();
             libraryMode = true;
-            currentTitle = selectedLibrary.label();
-            loadLibrary(false);
+            currentTitle = libraryLabel(selectedLibrary);
+            if (genresLoading) {
+                libraryRequestGeneration++;
+                navigationGeneration++;
+                loadBrowse(selectedLibrary);
+            } else {
+                loadLibrary(false);
+            }
         }
         updateToolbarState();
     }
@@ -1329,16 +1577,21 @@ public final class MainActivity extends android.app.Activity {
         loadedCount = currentItems.size();
         totalCount = response == null || response.totalSize == null ? loadedCount : response.totalSize;
         libraryMode = true;
-        currentTitle = requestedLibrary.label();
+        currentTitle = libraryLabel(requestedLibrary);
         if ("collections".equals(requestedView)) {
             collectionLibraryRefreshPending = false;
         }
-        renderCurrent();
+        renderCurrent(!append);
     }
 
     private void loadLibrary(boolean append) {
         if (selectedLibrary == null || selectedLibrary.key == null) {
             return;
+        }
+        if (!append) {
+            navigationGeneration++;
+            hideResumeRow();
+            gridLayoutManager.scrollToPositionWithOffset(0, 0);
         }
         if (localCatalogActive()) {
             currentItems.clear();
@@ -1549,8 +1802,13 @@ public final class MainActivity extends android.app.Activity {
         if (item.ratingKey == null) {
             return;
         }
-        pushScreen();
+        int request = ++navigationGeneration;
         runTask("Opening " + item.displayTitle() + "...", () -> api.get("/api/children/" + enc(item.ratingKey), Models.ChildrenResponse.class), response -> {
+            if (request != navigationGeneration) return;
+            pushScreen();
+            libraryRequestGeneration++;
+            libraryLoadingMore = false;
+            gridLayoutManager.scrollToPositionWithOffset(0, 0);
             currentItems.clear();
             if (response != null && response.items != null) {
                 currentItems.addAll(response.items);
@@ -1561,6 +1819,8 @@ public final class MainActivity extends android.app.Activity {
             loadedCount = currentItems.size();
             totalCount = currentItems.size();
             renderCurrent();
+        }, error -> {
+            if (request == navigationGeneration) setStatus("Could not open title: " + error.getMessage());
         });
     }
 
@@ -1572,6 +1832,7 @@ public final class MainActivity extends android.app.Activity {
         }
         if (localCatalogActive()) {
             String needle = text.toLowerCase(Locale.ROOT);
+            gridLayoutManager.scrollToPositionWithOffset(0, 0);
             List<Models.MediaItem> matches = new ArrayList<>();
             for (Models.MediaItem item : deviceCache.offlineItems()) {
                 String title = item.displayTitle().toLowerCase(Locale.ROOT);
@@ -1590,18 +1851,25 @@ public final class MainActivity extends android.app.Activity {
             renderCurrent();
             return;
         }
-        pushScreen();
+        int request = ++navigationGeneration;
+        gridLayoutManager.scrollToPositionWithOffset(0, 0);
         runTask("Searching...", () -> api.get("/api/search?query=" + enc(text), Models.SearchResponse.class), response -> {
+            if (request != navigationGeneration) return;
+            pushScreen();
+            libraryRequestGeneration++;
+            libraryLoadingMore = false;
             currentItems.clear();
             if (response != null && response.items != null) {
                 currentItems.addAll(response.items);
             }
-            currentTitle = "Search";
+            currentTitle = "Results for \u201c" + text + "\u201d";
             currentCollectionRatingKey = null;
             libraryMode = false;
             loadedCount = currentItems.size();
             totalCount = currentItems.size();
             renderCurrent();
+        }, error -> {
+            if (request == navigationGeneration) setStatus("Could not search: " + error.getMessage());
         });
     }
 
@@ -1710,6 +1978,22 @@ public final class MainActivity extends android.app.Activity {
         });
     }
 
+    private void spaceActions(LinearLayout row) {
+        boolean horizontal = row.getOrientation() == LinearLayout.HORIZONTAL;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View view = row.getChildAt(i);
+            LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) view.getLayoutParams();
+            if (view instanceof LinearLayout) spaceActions((LinearLayout) view);
+            if (horizontal && i > 0) params.setMarginStart(dp(8));
+            if (!horizontal && (view instanceof Button || view instanceof LinearLayout)) params.topMargin = dp(8);
+            if (view instanceof Button) {
+                params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                view.setMinimumHeight(dp(48));
+                view.setPadding(dp(8), dp(8), dp(8), dp(8));
+            }
+        }
+    }
+
     private void showDetailsDialog(Models.MediaItem item) {
         Dialog dialog = new Dialog(this);
         LinearLayout shell = new LinearLayout(this);
@@ -1717,12 +2001,26 @@ public final class MainActivity extends android.app.Activity {
         shell.setPadding(dp(16), dp(16), dp(16), dp(16));
         shell.setBackgroundColor(colorPaper());
 
+        FrameLayout hero = new FrameLayout(this);
+        hero.setBackground(roundedBackground(palette.poster, Color.TRANSPARENT, 8));
+        hero.setClipToOutline(true);
         ImageView poster = new ImageView(this);
-        poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        shell.addView(poster, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(260)));
-        if (item.posterUrl != null) {
-            imageLoader.load(item.posterUrl, poster);
-        }
+        boolean backdrop = !localCatalogActive() && !TextUtils.isEmpty(item.artUrl);
+        poster.setScaleType(backdrop || "episode".equals(item.type)
+                ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
+        hero.addView(poster, new FrameLayout.LayoutParams(-1, -1));
+        int width = getResources().getConfiguration().screenWidthDp;
+        int height = backdrop ? Math.min(270, Math.round(width * 0.48f)) : 224;
+        shell.addView(hero, new LinearLayout.LayoutParams(-1, dp(height)));
+        String image = backdrop ? item.artUrl : item.posterUrl;
+        if (!TextUtils.isEmpty(image)) imageLoader.load(image, poster);
+        ImageButton dismiss = tool(R.drawable.ic_x, "Close details");
+        dismiss.setColorFilter(Color.WHITE);
+        dismiss.setBackground(roundedBackground(0xaa101113, Color.TRANSPARENT, 24));
+        dismiss.setOnClickListener(v -> dialog.dismiss());
+        FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END);
+        closeParams.setMargins(0, dp(8), dp(8), 0);
+        hero.addView(dismiss, closeParams);
 
         TextView title = text(item.displayTitle(), 22, true);
         title.setPadding(0, dp(12), 0, 0);
@@ -1737,7 +2035,7 @@ public final class MainActivity extends android.app.Activity {
 
         TextView summary = text(Models.nonEmpty(item.summary, ""), 14, false);
         summary.setPadding(0, dp(12), 0, dp(12));
-        shell.addView(summary);
+        summary.setLineSpacing(dp(2), 1f);
 
         LinearLayout primaryActions = new LinearLayout(this);
         primaryActions.setOrientation(LinearLayout.HORIZONTAL);
@@ -1746,6 +2044,11 @@ public final class MainActivity extends android.app.Activity {
                     ? "Resume " + formatPlaybackPosition(resumeMs)
                     : "Play");
             stylePrimaryButton(play);
+            Drawable symbol = getDrawable(R.drawable.ic_play).mutate();
+            symbol.setTint(palette.onAccent);
+            symbol.setBounds(0, 0, dp(17), dp(17));
+            play.setCompoundDrawablesRelative(symbol, null, null, null);
+            play.setCompoundDrawablePadding(dp(5));
             play.setOnClickListener(v -> {
                 dialog.dismiss();
                 playItem(item);
@@ -1769,11 +2072,15 @@ public final class MainActivity extends android.app.Activity {
             primaryActions.addView(open, new LinearLayout.LayoutParams(0, dp(44), 1));
         }
         if (primaryActions.getChildCount() > 0) {
+            primaryActions.setPadding(0, dp(14), 0, 0);
             shell.addView(primaryActions);
         }
+        if (summary.length() > 0) shell.addView(summary);
 
         LinearLayout secondaryActions = new LinearLayout(this);
         secondaryActions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout management = new LinearLayout(this);
+        management.setOrientation(LinearLayout.VERTICAL);
         if (item.canPlay() && item.ratingKey != null) {
             Button offline = button("");
             configureOfflineDetailsButton(dialog, item, offline);
@@ -1791,7 +2098,7 @@ public final class MainActivity extends android.app.Activity {
         if (!localCatalogActive() && item.downloadOriginalUrl != null && !item.downloadOriginalUrl.isEmpty()) {
             Button download = button("Original ZIP");
             download.setOnClickListener(v -> downloadOriginal(item));
-            secondaryActions.addView(download, new LinearLayout.LayoutParams(0, dp(44), 1));
+            management.addView(download, new LinearLayout.LayoutParams(-1, dp(48)));
         }
         if (secondaryActions.getChildCount() > 0) {
             shell.addView(secondaryActions);
@@ -1836,7 +2143,7 @@ public final class MainActivity extends android.app.Activity {
             Button refreshMetadata = button("Refresh metadata");
             refreshMetadata.setOnClickListener(v -> confirmMetadataRefresh(dialog, item, refreshMetadata));
             metadataActions.addView(refreshMetadata, new LinearLayout.LayoutParams(0, dp(44), 1));
-            shell.addView(metadataActions);
+            management.addView(metadataActions);
         }
 
         LinearLayout episodeActions = null;
@@ -1862,12 +2169,23 @@ public final class MainActivity extends android.app.Activity {
             Button deleteMedia = button("Delete from disk");
             deleteMedia.setTextColor(palette.danger);
             deleteMedia.setOnClickListener(v -> loadMediaDeletePlan(dialog, item, deleteMedia));
-            shell.addView(deleteMedia, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+            management.addView(deleteMedia, new LinearLayout.LayoutParams(-1, dp(48)));
         }
 
-        Button close = button("Close");
-        close.setOnClickListener(v -> dialog.dismiss());
-        shell.addView(close, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+        if (management.getChildCount() > 0) {
+            Button manage = button("Manage media");
+            management.setVisibility(View.GONE);
+            manage.setOnClickListener(v -> {
+                boolean expand = management.getVisibility() != View.VISIBLE;
+                management.setVisibility(expand ? View.VISIBLE : View.GONE);
+                manage.setText(expand ? "Hide media options" : "Manage media");
+                if (expand) management.post(() -> management.requestRectangleOnScreen(
+                        new Rect(0, 0, management.getWidth(), management.getHeight())));
+            });
+            shell.addView(manage, new LinearLayout.LayoutParams(-1, dp(48)));
+            shell.addView(management);
+        }
+        spaceActions(shell);
 
         ScrollView scrollView = new ScrollView(this);
         scrollView.addView(shell);
@@ -3387,6 +3705,7 @@ public final class MainActivity extends android.app.Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
+        syncBackGesture();
         Window window = getWindow();
         if (window != null) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -3424,6 +3743,7 @@ public final class MainActivity extends android.app.Activity {
 
         FrameLayout layer = playerLayer;
         playerLayer = null;
+        syncBackGesture();
         if (layer != null && layer.getParent() instanceof ViewGroup) {
             ((ViewGroup) layer.getParent()).removeView(layer);
         }
@@ -5509,7 +5829,130 @@ public final class MainActivity extends android.app.Activity {
         });
     }
 
+    private void hideResumeRow() {
+        resumeGeneration++;
+        resumeSection.setVisibility(View.GONE);
+        resumeRow.removeAllViews();
+        resumeScroll.scrollTo(0, 0);
+    }
+
+    private void refreshResumeRow() {
+        if (selectedLibrary == null || !libraryMode || localCatalogActive() || !"all".equals(viewMode)
+                || !activeGenreKey().isEmpty() || !prefs.getBoolean(PREF_RESUME_ROW, true)) {
+            hideResumeRow();
+            return;
+        }
+        int request = ++resumeGeneration;
+        String path = "/api/library/" + enc(selectedLibrary.key) + "?view=continue";
+        if (resumeSection.getVisibility() == View.GONE) {
+            for (int i = 0; i < 3; i++) {
+                View placeholder = new View(this);
+                placeholder.setBackground(roundedBackground(palette.poster, Color.TRANSPARENT, 8));
+                resumeRow.addView(placeholder, resumeCardParams());
+            }
+            resumeSection.setVisibility(View.VISIBLE);
+        }
+        runTask(null, () -> api.get(path, Models.LibraryResponse.class), data -> {
+            if (request != resumeGeneration || isDestroyed()) return;
+            resumeRow.removeAllViews();
+            if (data != null && data.items != null) {
+                for (Models.MediaItem item : data.items) {
+                    if (!item.canPlay()) continue;
+                    resumeRow.addView(resumeCard(item), resumeCardParams());
+                    if (resumeRow.getChildCount() == 12) break;
+                }
+            }
+            if (resumeRow.getChildCount() == 0) hideResumeRow();
+        }, error -> {
+            if (request == resumeGeneration) hideResumeRow();
+        });
+    }
+
+    private LinearLayout.LayoutParams resumeCardParams() {
+        int width = dp(Math.min(322, Math.round(getResources().getConfiguration().screenWidthDp * 0.78f)));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width, width / 2);
+        params.setMarginEnd(dp(12));
+        return params;
+    }
+
+    private void sizeResumeCards() {
+        if (resumeRow == null) return;
+        for (int i = 0; i < resumeRow.getChildCount(); i++) {
+            resumeRow.getChildAt(i).setLayoutParams(resumeCardParams());
+        }
+    }
+
+    private View resumeCard(Models.MediaItem item) {
+        FrameLayout card = new FrameLayout(this);
+        card.setBackground(roundedBackground(palette.poster, Color.TRANSPARENT, 8));
+        card.setClipToOutline(true);
+        ImageView art = new ImageView(this);
+        art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        card.addView(art, new FrameLayout.LayoutParams(-1, -1));
+        String source = Models.nonEmpty(item.artUrl, item.posterUrl);
+        if (source != null && !source.isEmpty()) imageLoader.load(source, art);
+        art.setForeground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x00000000, 0x22000000, 0xf5101013}));
+        LinearLayout caption = horizontal();
+        caption.setPadding(dp(13), dp(10), dp(12), dp(16));
+        ImageView play = new ImageView(this);
+        play.setImageResource(R.drawable.ic_play);
+        play.setScaleType(ImageView.ScaleType.CENTER);
+        play.setBackground(roundedBackground(0x55ffffff, 0x99ffffff, 20));
+        caption.addView(play, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        LinearLayout copy = new LinearLayout(this);
+        copy.setOrientation(LinearLayout.VERTICAL);
+        copy.setPadding(dp(12), 0, 0, 0);
+        TextView title = text(Models.nonEmpty(item.grandparentTitle, item.displayTitle()), 15, true);
+        title.setTextColor(Color.WHITE);
+        title.setSingleLine();
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setShadowLayer(4, 0, 1, Color.BLACK);
+        copy.addView(title);
+        long localOffset = resumeTimeFor(item);
+        String subtitle = item.resumeCaption(localOffset);
+        if (!subtitle.isEmpty()) {
+            TextView remaining = text(subtitle, 13, false);
+            remaining.setTextColor(0xfff0f0f2);
+            remaining.setShadowLayer(4, 0, 1, Color.BLACK);
+            copy.addView(remaining);
+        }
+        caption.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+        card.addView(caption, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        int percent = item.progressPercent(localOffset);
+        if (percent > 0) {
+            LinearLayout bar = horizontal();
+            bar.setBackgroundColor(0x77ffffff);
+            bar.setWeightSum(100);
+            View fill = new View(this);
+            fill.setBackgroundColor(colorAccent());
+            bar.addView(fill, new LinearLayout.LayoutParams(0, -1, percent));
+            card.addView(bar, new FrameLayout.LayoutParams(-1, dp(4), Gravity.BOTTOM));
+        }
+        card.setContentDescription((percent > 0 ? "Resume " : "Play ") + item.displayTitle() + ", " + subtitle);
+        card.setFocusable(true);
+        card.setOnClickListener(v -> playItem(item));
+        card.setForeground(new RippleDrawable(ColorStateList.valueOf(0x55ffffff), null, new ColorDrawable(Color.WHITE)));
+        return card;
+    }
+
     private void renderCurrent() {
+        renderCurrent(true);
+    }
+
+    private void renderCurrent(boolean refreshRow) {
+        boolean episodes = !currentItems.isEmpty();
+        for (Models.MediaItem item : currentItems) {
+            if (!"episode".equals(item.type)) {
+                episodes = false;
+                break;
+            }
+        }
+        if (episodes != episodeGrid) {
+            episodeGrid = episodes;
+            gridLayoutManager.setSpanCount(spanCount());
+        }
+        if (refreshRow) refreshResumeRow();
         if (localCatalogActive()) {
             offlineStorageSummary = deviceCache.storageSummary();
         }
@@ -5603,7 +6046,8 @@ public final class MainActivity extends android.app.Activity {
         if (scanButton != null) {
             scanButton.setVisibility(!localCatalog && libraryMode && selectedLibrary != null ? View.VISIBLE : View.GONE);
             scanButton.setEnabled(!scanInProgress);
-            scanButton.setText(scanInProgress ? "Scanning..." : "Scan");
+            scanButton.setAlpha(scanInProgress ? 0.45f : 1f);
+            scanButton.setContentDescription(scanInProgress ? "Scanning..." : "Scan library");
         }
         if (surpriseButton != null) {
             boolean queueView = "queue".equals(viewMode);
@@ -5613,9 +6057,12 @@ public final class MainActivity extends android.app.Activity {
                     && !surpriseInProgress
                     && !"mylist".equals(viewMode)
                     && (!queueView || !currentItems.isEmpty()));
-            surpriseButton.setText(localCatalog
-                    ? "Surprise me"
-                    : queueView ? "Play queue" : surpriseInProgress ? "Choosing..." : "Surprise me");
+            boolean playQueue = !localCatalog && queueView;
+            surpriseButton.setVisibility(libraryMode && (localCatalog || !"mylist".equals(viewMode)) ? View.VISIBLE : View.GONE);
+            setTool(surpriseButton, playQueue ? R.drawable.ic_play : R.drawable.ic_shuffle,
+                    playQueue ? "Play queue" : "Surprise me");
+            surpriseButton.setColorFilter(palette.accentText());
+            surpriseButton.setAlpha(surpriseButton.isEnabled() ? 1f : 0.4f);
         }
         if (manageDownloadsButton != null) {
             manageDownloadsButton.setVisibility(localCatalog ? View.VISIBLE : View.GONE);
@@ -5624,7 +6071,7 @@ public final class MainActivity extends android.app.Activity {
                     && offlineStorageSummary.itemCount > 0);
         }
         if (modeScroll != null) {
-            modeScroll.setVisibility(localCatalog ? View.GONE : View.VISIBLE);
+            modeScroll.setVisibility(!libraryMode || localCatalog ? View.GONE : View.VISIBLE);
         }
         styleModeButton(continueButton, "continue".equals(viewMode));
         styleModeButton(recentButton, "recent".equals(viewMode));
@@ -5636,6 +6083,19 @@ public final class MainActivity extends android.app.Activity {
             queueButton.setText(playQueueKeys.isEmpty() ? "Queue" : "Queue (" + playQueueKeys.size() + ")");
         }
         styleModeButton(queueButton, "queue".equals(viewMode));
+        boolean compact = getResources().getConfiguration().screenWidthDp < 700;
+        String extra = null;
+        for (Button tab : new Button[]{continueButton, collectionsButton, myListButton, queueButton}) {
+            tab.setVisibility(compact ? View.GONE : View.VISIBLE);
+            if (tab.isSelected()) extra = tab.getText().toString();
+        }
+        moreButton.setVisibility(compact ? View.VISIBLE : View.GONE);
+        moreButton.setText(extra == null ? "More" : extra);
+        styleModeButton(moreButton, extra != null);
+        Drawable arrow = getDrawable(R.drawable.ic_chevron_down).mutate();
+        arrow.setTint(moreButton.getCurrentTextColor());
+        arrow.setBounds(0, 0, dp(16), dp(16));
+        moreButton.setCompoundDrawablesRelative(null, null, arrow, null);
         for (Button modeButton : new Button[]{
                 continueButton,
                 recentButton,
@@ -5675,18 +6135,41 @@ public final class MainActivity extends android.app.Activity {
             genreSpinner.setEnabled(genreEnabled);
             genreSpinner.setAlpha(genreEnabled ? 1f : 0.5f);
         }
+        boolean canFilter = libraryMode && !localCatalog && (sortSpinner.isEnabled() || genreSpinner.isEnabled());
+        filtersButton.setVisibility(canFilter ? View.VISIBLE : View.GONE);
+        if (!canFilter) filters.setVisibility(View.GONE);
+        boolean highlighted = filters.getVisibility() == View.VISIBLE || !activeGenreKey().isEmpty()
+                || (sortSpinner.isEnabled() && !"addedAt:desc".equals(sortMode));
+        filtersButton.setColorFilter(highlighted ? palette.accentText() : colorMuted());
+        genreSpinner.setVisibility(genreSpinner.isEnabled() ? View.VISIBLE : View.GONE);
+        sortSpinner.setVisibility(sortSpinner.isEnabled() ? View.VISIBLE : View.GONE);
+        syncBackGesture();
     }
 
     private void styleModeButton(Button button, boolean selected) {
         if (button == null) {
             return;
         }
-        styleButton(
-                button,
-                selected ? colorAccent() : palette.surface,
-                selected ? palette.onAccent : colorInk(),
-                selected ? colorAccent() : palette.line
-        );
+        button.setSelected(selected);
+        button.setTextColor(selected ? palette.accentText() : colorMuted());
+        button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        GradientDrawable underline = new GradientDrawable();
+        underline.setColor(selected ? colorAccent() : Color.TRANSPARENT);
+        underline.setSize(-1, dp(3));
+        underline.setCornerRadius(dp(2));
+        android.graphics.drawable.LayerDrawable background = new android.graphics.drawable.LayerDrawable(new Drawable[]{underline});
+        background.setLayerGravity(0, Gravity.FILL_HORIZONTAL | Gravity.BOTTOM);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(palette.line), background,
+                roundedShape(Color.WHITE, Color.TRANSPARENT, 5)));
+        if (selected) button.post(() -> {
+            if (!button.isSelected() || !button.isShown() || !(button.getParent() instanceof View)) return;
+            View row = (View) button.getParent();
+            if (!(row.getParent() instanceof HorizontalScrollView)) return;
+            HorizontalScrollView scroll = (HorizontalScrollView) row.getParent();
+            if (button.getLeft() < scroll.getScrollX() || button.getRight() > scroll.getScrollX() + scroll.getWidth()) {
+                scroll.scrollTo(Math.max(0, button.getLeft() - dp(12)), 0);
+            }
+        });
     }
 
     private void persistBrowseContext() {
@@ -5752,6 +6235,7 @@ public final class MainActivity extends android.app.Activity {
     private void setStatus(String message) {
         if (statusView != null) {
             statusView.setText(message == null ? "" : message);
+            statusView.setVisibility(TextUtils.isEmpty(message) ? View.GONE : View.VISIBLE);
         }
     }
 
@@ -5771,6 +6255,8 @@ public final class MainActivity extends android.app.Activity {
     }
 
     private void restoreScreen(ScreenState state) {
+        navigationGeneration++;
+        gridLayoutManager.scrollToPositionWithOffset(0, 0);
         currentTitle = state.title;
         currentItems.clear();
         currentItems.addAll(state.items);
@@ -5789,6 +6275,10 @@ public final class MainActivity extends android.app.Activity {
             totalCount = 0;
             renderCurrent();
             loadLibrary(false);
+            return;
+        }
+        if (libraryMode && genresLoading && selectedLibrary != null && !localCatalogActive()) {
+            loadBrowse(selectedLibrary);
             return;
         }
         renderCurrent();
@@ -5926,6 +6416,13 @@ public final class MainActivity extends android.app.Activity {
             textView.setTextSize(13);
             if (dropdown) {
                 textView.setPadding(dp(12), dp(12), dp(12), dp(12));
+            } else {
+                Drawable arrow = getDrawable(R.drawable.ic_chevron_down).mutate();
+                arrow.setTint(colorMuted());
+                arrow.setBounds(0, 0, dp(16), dp(16));
+                textView.setCompoundDrawablesRelative(null, null, arrow, null);
+                textView.setEllipsize(TextUtils.TruncateAt.END);
+                textView.setSingleLine();
             }
         }
         return view;
@@ -6024,7 +6521,7 @@ public final class MainActivity extends android.app.Activity {
         if (widthDp <= 0) {
             return 2;
         }
-        return Math.max(2, widthDp / 170);
+        return episodeGrid ? Math.max(1, widthDp / 295) : Math.max(2, widthDp / 170);
     }
 
     private int dp(int value) {
